@@ -2,7 +2,6 @@ package com.tterrag.registrate.providers;
 
 import com.google.common.collect.BiMap;
 import com.google.common.collect.HashBiMap;
-import com.google.common.collect.Lists;
 import com.tterrag.registrate.AbstractRegistrate;
 import com.tterrag.registrate.util.DebugMarkers;
 import lombok.extern.log4j.Log4j2;
@@ -10,12 +9,12 @@ import net.minecraft.core.HolderLookup;
 import net.minecraft.core.Registry;
 import net.minecraft.data.CachedOutput;
 import net.minecraft.data.DataProvider;
+import net.minecraft.data.PackOutput;
 import net.minecraft.resources.ResourceKey;
-import net.neoforged.neoforge.data.event.GatherDataEvent;
 
 import org.jspecify.annotations.Nullable;
+
 import java.util.HashMap;
-import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
@@ -39,13 +38,11 @@ public class RegistrateDataProvider implements DataProvider {
     private final String mod;
 
     private final Map<ProviderType<?>, CompletableFuture<RegistrateProvider>> subProviderFutures = new HashMap<>();
-    private final Map<ProviderType<?>, RegistrateProvider> subProviders = new LinkedHashMap<>();
-    private final Map<GeneratorType<?>, Object> subGenerators = new LinkedHashMap<>();
-    private final CompletableFuture<HolderLookup.Provider> registriesLookup;
+    private final Map<ProviderType<?>, RegistrateProvider> subProviders = new HashMap<>();
+    private final Map<GeneratorType<?>, Object> subGenerators = new HashMap<>();
 
-    public RegistrateDataProvider(AbstractRegistrate<?> parent, String modid, GatherDataEvent event) {
+    public RegistrateDataProvider(AbstractRegistrate<?> parent, String modid, PackOutput output, CompletableFuture<HolderLookup.Provider> registries) {
         this.mod = modid;
-        this.registriesLookup = event.getLookupProvider();
 
         log.debug(DebugMarkers.DATA, "Gathering providers");
 
@@ -53,38 +50,32 @@ public class RegistrateDataProvider implements DataProvider {
             subProviderFutures.put(type, new CompletableFuture<>());
         }
 
-        Map<ProviderType<?>, RegistrateProvider> known = new HashMap<>();
-        for (DataProviderInitializer.Sorted sorted :parent.getDataGenInitializer().getSortedProviders()) {
-            ProviderType<?> type = sorted.type();
-            var lookup = registriesLookup;
-            if (sorted.parent() != null) lookup = ((RegistrateLookupFillerProvider) known.get(sorted.parent())).getFilledProvider();
-            RegistrateProvider prov = ProviderType.create(type, parent, event, subProviderFutures, lookup);
+        for (Map.Entry<String, ProviderType<?>> entry : TYPES.entrySet()) {
+            ProviderType<?> type = entry.getValue();
+            RegistrateProvider prov = ProviderType.create(type, parent, output, subProviderFutures, registries);
             if (prov instanceof RegistrateTagsProvider<?> tagsProvider && TAG_TYPES.get(tagsProvider.registry()) != type) {
-				throw new IllegalStateException("Tag providers must be registered through ProviderType::registerTag");
+                throw new IllegalStateException("Tag providers must be registered through ProviderType::registerTag");
             }
-            known.put(type, prov);
-            log.debug(DebugMarkers.DATA, "Adding provider for type: {}", sorted.id());
+            log.debug(DebugMarkers.DATA, "Adding provider for type: {}", entry.getKey());
             subProviders.put(type, prov);
         }
     }
 
     @Override
     public CompletableFuture<?> run(CachedOutput cache) {
-        return registriesLookup.thenCompose(_ -> {
-            for (Map.Entry<ProviderType<?>, RegistrateProvider> e : subProviders.entrySet()) {
-                log.debug(DebugMarkers.DATA, "Generating data for type: {}", getTypeName(e.getKey()));
-                CompletableFuture<RegistrateProvider> future = subProviderFutures.get(e.getKey());
-                e.getValue().run(cache).whenComplete((_, throwable) -> {
-                    if (throwable != null) {
-                        future.completeExceptionally(throwable);
-                    } else {
-                        future.complete(e.getValue());
-                    }
-                });
-            }
+        for (Map.Entry<ProviderType<?>, RegistrateProvider> e : subProviders.entrySet()) {
+            log.debug(DebugMarkers.DATA, "Generating data for type: {}", getTypeName(e.getKey()));
+            CompletableFuture<RegistrateProvider> future = subProviderFutures.get(e.getKey());
+            e.getValue().run(cache).whenComplete((_, throwable) -> {
+                if (throwable != null) {
+                    future.completeExceptionally(throwable);
+                } else {
+                    future.complete(e.getValue());
+                }
+            });
+        }
 
-            return CompletableFuture.allOf(subProviderFutures.values().toArray(CompletableFuture[]::new));
-        });
+        return CompletableFuture.allOf(subProviderFutures.values().toArray(CompletableFuture[]::new));
     }
 
     @Override

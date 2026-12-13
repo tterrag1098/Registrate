@@ -5,13 +5,11 @@ import net.minecraft.core.HolderLookup;
 import net.minecraft.data.CachedOutput;
 import net.minecraft.data.DataProvider;
 import net.minecraft.data.PackOutput;
-import net.neoforged.fml.LogicalSide;
 import net.neoforged.neoforge.data.event.GatherDataEvent;
 import org.apache.commons.compress.utils.Lists;
 import org.jetbrains.annotations.ApiStatus;
 
 import java.util.List;
-import java.util.Locale;
 import java.util.concurrent.CompletableFuture;
 
 public final class RegistrateGenericProvider implements RegistrateProvider
@@ -23,13 +21,12 @@ public final class RegistrateGenericProvider implements RegistrateProvider
     private final List<Generator> generators = Lists.newArrayList();
 
     @ApiStatus.Internal
-    RegistrateGenericProvider(AbstractRegistrate<?> registrate, GatherDataEvent event, ProviderType<RegistrateGenericProvider> providerType)
+    RegistrateGenericProvider(AbstractRegistrate<?> registrate, PackOutput output, CompletableFuture<HolderLookup.Provider> registries, ProviderType<RegistrateGenericProvider> providerType)
     {
         this.registrate = registrate;
         this.providerType = providerType;
-
-        output = event.getGenerator().getPackOutput();
-        registries = event.getLookupProvider();
+        this.output = output;
+        this.registries = registries;
     }
 
     public RegistrateGenericProvider add(Generator generator)

@@ -14,7 +14,6 @@ import net.minecraft.world.item.CreativeModeTab;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.level.ItemLike;
 import net.minecraft.world.level.block.Block;
-import net.neoforged.fml.LogicalSide;
 import net.neoforged.neoforge.common.data.LanguageProvider;
 import org.apache.commons.lang3.StringUtils;
 
@@ -29,8 +28,8 @@ public class RegistrateLangProvider extends LanguageProvider implements Registra
 
     private static class AccessibleLanguageProvider extends LanguageProvider {
 
-        public AccessibleLanguageProvider(PackOutput packOutput, String modid, String locale) {
-            super(packOutput, modid, locale);
+        public AccessibleLanguageProvider(PackOutput packOutput, String locale) {
+            super(packOutput, locale);
         }
 
         @Override
@@ -47,9 +46,9 @@ public class RegistrateLangProvider extends LanguageProvider implements Registra
     private final AccessibleLanguageProvider upsideDown;
 
     public RegistrateLangProvider(AbstractRegistrate<?> owner, PackOutput packOutput) {
-        super(packOutput, owner.getModid(), "en_us");
+        super(packOutput, "en_us");
         this.owner = owner;
-        this.upsideDown = new AccessibleLanguageProvider(packOutput, owner.getModid(), "en_ud");
+        this.upsideDown = new AccessibleLanguageProvider(packOutput, "en_ud");
     }
 
     @Override

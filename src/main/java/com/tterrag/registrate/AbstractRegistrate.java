@@ -9,6 +9,8 @@ import com.tterrag.registrate.builders.MenuBuilder.ForgeMenuFactory;
 import com.tterrag.registrate.builders.MenuBuilder.MenuFactory;
 import com.tterrag.registrate.builders.MenuBuilder.ScreenFactory;
 import com.tterrag.registrate.providers.*;
+import com.tterrag.registrate.providers.generators.RegistrateRecipeProvider;
+import com.tterrag.registrate.providers.loot.RegistrateLootTableProvider;
 import com.tterrag.registrate.util.DebugMarkers;
 import com.tterrag.registrate.util.OneTimeEventReceiver;
 import com.tterrag.registrate.util.entry.ItemEntry;
@@ -20,11 +22,14 @@ import lombok.Setter;
 import lombok.Value;
 import lombok.experimental.Accessors;
 import lombok.extern.log4j.Log4j2;
+import net.minecraft.advancements.Advancement;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.gui.screens.inventory.MenuAccess;
 import net.minecraft.client.multiplayer.ClientPacketListener;
 import net.minecraft.core.Registry;
+import net.minecraft.core.registries.MultiRegistryBootstrap;
 import net.minecraft.core.registries.Registries;
+import net.minecraft.data.worldgen.BootstrapContext;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.MutableComponent;
 import net.minecraft.resources.Identifier;
@@ -35,6 +40,7 @@ import net.minecraft.world.entity.EntityType.EntityFactory;
 import net.minecraft.world.entity.MobCategory;
 import net.minecraft.world.inventory.AbstractContainerMenu;
 import net.minecraft.world.item.*;
+import net.minecraft.world.item.crafting.Recipe;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.state.BlockBehaviour;
@@ -43,10 +49,10 @@ import net.neoforged.bus.api.IEventBus;
 import net.neoforged.fml.event.lifecycle.FMLCommonSetupEvent;
 import net.neoforged.fml.loading.FMLEnvironment;
 import net.neoforged.neoforge.data.event.GatherDataEvent;
+import net.neoforged.neoforge.data.event.GatherDataRegistryEntriesEvent;
 import net.neoforged.neoforge.data.loading.DatagenModLoader;
 import net.neoforged.neoforge.event.BuildCreativeModeTabContentsEvent;
 import net.neoforged.neoforge.fluids.BaseFlowingFluid;
-import net.neoforged.neoforge.fluids.FluidType;
 import net.neoforged.neoforge.registries.*;
 import org.apache.commons.lang3.tuple.Pair;
 import org.apache.logging.log4j.Level;
@@ -55,6 +61,7 @@ import org.apache.logging.log4j.message.Message;
 import org.jspecify.annotations.Nullable;
 import java.util.*;
 import java.util.Map.Entry;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.function.UnaryOperator;
@@ -116,6 +123,14 @@ public abstract class AbstractRegistrate<S extends AbstractRegistrate<S>> {
         }
     }
 
+    private enum RegistryDatagenState {
+        NONE,
+        STARTED,
+        STARTED_GLOBAL,
+        DONE_GLOBAL,
+        STARTED_SUB,
+    }
+
     /**
      * Checks if Minecraft is running from a dev environment. Enables certain debug logging.
      *
@@ -137,9 +152,14 @@ public abstract class AbstractRegistrate<S extends AbstractRegistrate<S>> {
     private final Multimap<ResourceKey<CreativeModeTab>, Consumer<BuildCreativeModeTabContentsEvent>> creativeModeTabModifiers = ArrayListMultimap.create();
     private ResourceKey<CreativeModeTab> defaultCreativeModeTab = CreativeModeTabs.SEARCH;
 
+    // Registries are bootstrapped twice by Neo - once to gather from all mods, and a second time for the mods that should actually generate data
+    // If these trigger generation of external entries (for example language strings), we only want to generate those in the second pass
+    // This is a hack to track that state, as it's not otherwise exposed within the Neo API
+    private final AtomicReference<RegistryDatagenState> registryDatagenState = new AtomicReference<>(RegistryDatagenState.NONE);
+
     @Accessors(fluent = true)
     @Getter
-    private final NonNullSupplier<Boolean> doDatagen = NonNullSupplier.lazy(DatagenModLoader::isRunningDataGen);
+    private final NonNullSupplier<Boolean> doDatagen = () -> DatagenModLoader.isRunningDataGen() && registryDatagenState.get() != RegistryDatagenState.STARTED_GLOBAL;
 
     /**
      * The mod ID that this {@link AbstractRegistrate} is creating objects for
@@ -203,6 +223,7 @@ public abstract class AbstractRegistrate<S extends AbstractRegistrate<S>> {
         });
 
         if (doDatagen.get()) {
+            OneTimeEventReceiver.addModListener(this, GatherDataRegistryEntriesEvent.class, this::gatherDataRegistryEntries);
             OneTimeEventReceiver.addModListener(this, GatherDataEvent.Client.class, this::onData);
         }
 
@@ -277,6 +298,66 @@ public abstract class AbstractRegistrate<S extends AbstractRegistrate<S>> {
 
     private @Nullable RegistrateDataProvider provider;
 
+    private void gatherDataRegistryEntries(GatherDataRegistryEntriesEvent event) {
+        registryDatagenState.set(RegistryDatagenState.STARTED);
+
+        // This is just an arbitrary world registry, so that we run first
+        event.add(Registries.DIMENSION_TYPE, _ -> beginRegistryDatagen());
+
+        onDataRegistryEntries(event);
+
+        // This is just an arbitrary reloadable registry, so that we run last
+        event.add(Registries.ADVANCEMENT, _ -> finishRegistryDatagen());
+    }
+
+    private void beginRegistryDatagen() {
+        registryDatagenState.updateAndGet(state -> switch (state) {
+            case STARTED -> RegistryDatagenState.STARTED_GLOBAL;
+            case DONE_GLOBAL -> RegistryDatagenState.STARTED_SUB;
+            default -> throw new IllegalStateException("Unexpected registry datagen state at bootstrap start: " + state);
+        });
+    }
+
+    private void finishRegistryDatagen() {
+        registryDatagenState.updateAndGet(state -> switch (state) {
+            case STARTED_GLOBAL -> RegistryDatagenState.DONE_GLOBAL;
+            case STARTED_SUB -> RegistryDatagenState.NONE;
+            default -> throw new IllegalStateException("Unexpected registry datagen state at bootstrap end: " + state);
+        });
+    }
+
+    /**
+     * Called before general data generators run ({@link #onData(GatherDataEvent)}), collecting all datapack registry entries.
+     *
+     * @param event
+     *            The event
+     */
+    protected void onDataRegistryEntries(GatherDataRegistryEntriesEvent event) {
+        genData(ProviderType.DATAPACK_REGISTRY, event);
+
+        event.add(Registries.ADVANCEMENT, registry ->
+                genData(ProviderType.ADVANCEMENT, new RegistrateAdvancementProvider(this, registry))
+        );
+        event.add(Registries.LOOT_TABLE, registry -> {
+            RegistrateLootTableProvider lootTables = new RegistrateLootTableProvider(this, registry);
+            genData(ProviderType.LOOT, lootTables);
+            lootTables.runSubProviders();
+        });
+        event.add(new MultiRegistryBootstrap() {
+            @Override
+            public Set<ResourceKey<? extends Registry<?>>> requestedRegistries() {
+                return Set.of(Registries.RECIPE, Registries.ADVANCEMENT);
+            }
+
+            @Override
+            public void run(BootstrapGetter registries) {
+                BootstrapContext<Recipe<?>> recipes = registries.get(Registries.RECIPE);
+                BootstrapContext<Advancement> advancements = registries.get(Registries.ADVANCEMENT);
+                genData(ProviderType.RECIPE, new RegistrateRecipeProvider(AbstractRegistrate.this, recipes, advancements));
+            }
+        });
+    }
+
     /**
      * Called when datagen begins to add our provider to the generator. Can be overriden in custom implementations.
      *
@@ -284,7 +365,10 @@ public abstract class AbstractRegistrate<S extends AbstractRegistrate<S>> {
      *            The event
      */
     protected void onData(GatherDataEvent event) {
-        event.getGenerator().addProvider(true, provider = new RegistrateDataProvider(this, modid, event));
+        event.addProvider((output, registries) -> {
+            provider = new RegistrateDataProvider(this, modid, output, registries);
+            return provider;
+        });
     }
 
     /**
@@ -549,18 +633,6 @@ public abstract class AbstractRegistrate<S extends AbstractRegistrate<S>> {
             datagens.put(type, cons);
         }
         return self();
-    }
-
-    private @Nullable DataProviderInitializer initializer;
-
-    /**
-     * Access datapack registry and data provider dependency settings
-     */
-    public DataProviderInitializer getDataGenInitializer() {
-        if (initializer == null) {
-            initializer = new DataProviderInitializer();
-        }
-        return initializer;
     }
 
     private final NonNullSupplier<List<Pair<String, String>>> extraLang = NonNullSupplier.lazy(() -> {
@@ -916,7 +988,7 @@ public abstract class AbstractRegistrate<S extends AbstractRegistrate<S>> {
      */
     public <R> ResourceKey<Registry<R>> makeDatapackRegistry(String name, Codec<R> codec, @Nullable Codec<R> networkCodec) {
         final ResourceKey<Registry<R>> registryId = ResourceKey.createRegistryKey(Identifier.fromNamespaceAndPath(getModid(), name));
-        OneTimeEventReceiver.addModListener(this, DataPackRegistryEvent.NewRegistry.class, event -> event.dataPackRegistry(registryId, codec, networkCodec));
+        OneTimeEventReceiver.addModListener(this, NewDatapackRegistryEvent.class, event -> event.worldRegistry(registryId, codec, networkCodec));
         return registryId;
     }
 
@@ -1031,28 +1103,12 @@ public abstract class AbstractRegistrate<S extends AbstractRegistrate<S>> {
 
     // Fluids
 
-    public FluidBuilder<BaseFlowingFluid.Flowing, S> fluid() {
+    public FluidBuilder<BaseFlowingFluid, S> fluid() {
         return fluid(self());
     }
 
-    public FluidBuilder<BaseFlowingFluid.Flowing, S> fluid(FluidBuilder.FluidTypeFactory typeFactory) {
-        return fluid(self(), typeFactory);
-    }
-
-    public FluidBuilder<BaseFlowingFluid.Flowing, S> fluid(NonNullSupplier<FluidType> fluidType) {
-        return fluid(self(), fluidType);
-    }
-
-    public FluidBuilder<BaseFlowingFluid.Flowing, S> fluid(Identifier stillTexture, Identifier flowingTexture) {
+    public FluidBuilder<BaseFlowingFluid, S> fluid(Identifier stillTexture, Identifier flowingTexture) {
         return fluid(self(), stillTexture, flowingTexture);
-    }
-
-    public FluidBuilder<BaseFlowingFluid.Flowing, S> fluid(Identifier stillTexture, Identifier flowingTexture, FluidBuilder.FluidTypeFactory typeFactory) {
-        return fluid(self(), stillTexture, flowingTexture, typeFactory);
-    }
-
-    public FluidBuilder<BaseFlowingFluid.Flowing, S> fluid(Identifier stillTexture, Identifier flowingTexture, NonNullSupplier<FluidType> fluidType) {
-        return fluid(self(), stillTexture, flowingTexture, fluidType);
     }
 
     public <T extends BaseFlowingFluid> FluidBuilder<T, S> fluid(Identifier stillTexture, Identifier flowingTexture,
@@ -1060,38 +1116,12 @@ public abstract class AbstractRegistrate<S extends AbstractRegistrate<S>> {
         return fluid(self(), stillTexture, flowingTexture, fluidFactory);
     }
 
-    public <T extends BaseFlowingFluid> FluidBuilder<T, S> fluid(Identifier stillTexture, Identifier flowingTexture,
-        FluidBuilder.FluidTypeFactory typeFactory, FluidBuilder.FluidFactory<T> fluidFactory) {
-        return fluid(self(), stillTexture, flowingTexture, typeFactory, fluidFactory);
-    }
-
-    public <T extends BaseFlowingFluid> FluidBuilder<T, S> fluid(Identifier stillTexture, Identifier flowingTexture,
-        NonNullSupplier<FluidType> fluidType, FluidBuilder.FluidFactory<T> fluidFactory) {
-        return fluid(self(), stillTexture, flowingTexture, fluidType, fluidFactory);
-    }
-
-    public FluidBuilder<BaseFlowingFluid.Flowing, S> fluid(String name) {
+    public FluidBuilder<BaseFlowingFluid, S> fluid(String name) {
         return fluid(self(), name);
     }
 
-    public FluidBuilder<BaseFlowingFluid.Flowing, S> fluid(String name, FluidBuilder.FluidTypeFactory typeFactory) {
-        return fluid(self(), name, typeFactory);
-    }
-
-    public FluidBuilder<BaseFlowingFluid.Flowing, S> fluid(String name, NonNullSupplier<FluidType> fluidType) {
-        return fluid(self(), name, fluidType);
-    }
-
-    public FluidBuilder<BaseFlowingFluid.Flowing, S> fluid(String name, Identifier stillTexture, Identifier flowingTexture) {
+    public FluidBuilder<BaseFlowingFluid, S> fluid(String name, Identifier stillTexture, Identifier flowingTexture) {
         return fluid(self(), name, stillTexture, flowingTexture);
-    }
-
-    public FluidBuilder<BaseFlowingFluid.Flowing, S> fluid(String name, Identifier stillTexture, Identifier flowingTexture, FluidBuilder.FluidTypeFactory typeFactory) {
-        return fluid(self(), name, stillTexture, flowingTexture, typeFactory);
-    }
-
-    public FluidBuilder<BaseFlowingFluid.Flowing, S> fluid(String name, Identifier stillTexture, Identifier flowingTexture, NonNullSupplier<FluidType> fluidType) {
-        return fluid(self(), name, stillTexture, flowingTexture, fluidType);
     }
 
     public <T extends BaseFlowingFluid> FluidBuilder<T, S> fluid(String name, Identifier stillTexture, Identifier flowingTexture,
@@ -1099,38 +1129,12 @@ public abstract class AbstractRegistrate<S extends AbstractRegistrate<S>> {
         return fluid(self(), name, stillTexture, flowingTexture, fluidFactory);
     }
 
-    public <T extends BaseFlowingFluid> FluidBuilder<T, S> fluid(String name, Identifier stillTexture, Identifier flowingTexture,
-        FluidBuilder.FluidTypeFactory typeFactory, FluidBuilder.FluidFactory<T> fluidFactory) {
-        return fluid(self(), name, stillTexture, flowingTexture, typeFactory, fluidFactory);
-    }
-
-    public <T extends BaseFlowingFluid> FluidBuilder<T, S> fluid(String name, Identifier stillTexture, Identifier flowingTexture,
-        NonNullSupplier<FluidType> fluidType, FluidBuilder.FluidFactory<T> fluidFactory) {
-        return fluid(self(), name, stillTexture, flowingTexture, fluidType, fluidFactory);
-    }
-
-    public <P> FluidBuilder<BaseFlowingFluid.Flowing, P> fluid(P parent) {
+    public <P> FluidBuilder<BaseFlowingFluid, P> fluid(P parent) {
         return fluid(parent, currentName());
     }
 
-    public <P> FluidBuilder<BaseFlowingFluid.Flowing, P> fluid(P parent, FluidBuilder.FluidTypeFactory typeFactory) {
-        return fluid(parent, currentName(), typeFactory);
-    }
-
-    public <P> FluidBuilder<BaseFlowingFluid.Flowing, P> fluid(P parent, NonNullSupplier<FluidType> fluidType) {
-        return fluid(parent, currentName(), fluidType);
-    }
-
-    public <P> FluidBuilder<BaseFlowingFluid.Flowing, P> fluid(P parent, Identifier stillTexture, Identifier flowingTexture) {
+    public <P> FluidBuilder<BaseFlowingFluid, P> fluid(P parent, Identifier stillTexture, Identifier flowingTexture) {
         return fluid(parent, currentName(), stillTexture, flowingTexture);
-    }
-
-    public <P> FluidBuilder<BaseFlowingFluid.Flowing, P> fluid(P parent, Identifier stillTexture, Identifier flowingTexture, FluidBuilder.FluidTypeFactory typeFactory) {
-        return fluid(parent, currentName(), stillTexture, flowingTexture, typeFactory);
-    }
-
-    public <P> FluidBuilder<BaseFlowingFluid.Flowing, P> fluid(P parent, Identifier stillTexture, Identifier flowingTexture, NonNullSupplier<FluidType> fluidType) {
-        return fluid(parent, currentName(), stillTexture, flowingTexture, fluidType);
     }
 
     public <T extends BaseFlowingFluid, P> FluidBuilder<T, P> fluid(P parent, Identifier stillTexture, Identifier flowingTexture,
@@ -1138,26 +1142,8 @@ public abstract class AbstractRegistrate<S extends AbstractRegistrate<S>> {
         return fluid(parent, currentName(), stillTexture, flowingTexture, fluidFactory);
     }
 
-    public <T extends BaseFlowingFluid, P> FluidBuilder<T, P> fluid(P parent, Identifier stillTexture, Identifier flowingTexture,
-        FluidBuilder.FluidTypeFactory typeFactory, FluidBuilder.FluidFactory<T> fluidFactory) {
-        return fluid(parent, currentName(), stillTexture, flowingTexture, typeFactory, fluidFactory);
-    }
-
-    public <T extends BaseFlowingFluid, P> FluidBuilder<T, P> fluid(P parent, Identifier stillTexture, Identifier flowingTexture,
-        NonNullSupplier<FluidType> fluidType, FluidBuilder.FluidFactory<T> fluidFactory) {
-        return fluid(parent, currentName(), stillTexture, flowingTexture, fluidType, fluidFactory);
-    }
-
-    public <P> FluidBuilder<BaseFlowingFluid.Flowing, P> fluid(P parent, String name) {
+    public <P> FluidBuilder<BaseFlowingFluid, P> fluid(P parent, String name) {
         return fluid(parent, name, defaultStillTexture(), defaultFlowingTexture());
-    }
-
-    public <P> FluidBuilder<BaseFlowingFluid.Flowing, P> fluid(P parent, String name, FluidBuilder.FluidTypeFactory typeFactory) {
-        return fluid(parent, name, defaultStillTexture(), defaultFlowingTexture(), typeFactory);
-    }
-
-    public <P> FluidBuilder<BaseFlowingFluid.Flowing, P> fluid(P parent, String name, NonNullSupplier<FluidType> fluidType) {
-        return fluid(parent, name, defaultStillTexture(), defaultFlowingTexture(), fluidType);
     }
 
     private Identifier defaultStillTexture() {
@@ -1168,31 +1154,12 @@ public abstract class AbstractRegistrate<S extends AbstractRegistrate<S>> {
         return Identifier.fromNamespaceAndPath(getModid(), "block/" + currentName() + "_flow");
     }
 
-    public <P> FluidBuilder<BaseFlowingFluid.Flowing, P> fluid(P parent, String name, Identifier stillTexture, Identifier flowingTexture) {
-        return entry(name, callback -> FluidBuilder.create(this, parent, name, callback, FluidType::new)).model(stillTexture, flowingTexture);
+    public <P> FluidBuilder<BaseFlowingFluid, P> fluid(P parent, String name, Identifier stillTexture, Identifier flowingTexture) {
+        return entry(name, callback -> FluidBuilder.create(this, parent, name, callback)).model(stillTexture, flowingTexture);
     }
 
-    public <P> FluidBuilder<BaseFlowingFluid.Flowing, P> fluid(P parent, String name, Identifier stillTexture, Identifier flowingTexture, FluidBuilder.FluidTypeFactory typeFactory) {
-        return entry(name, callback -> FluidBuilder.create(this, parent, name, callback, typeFactory)).model(stillTexture, flowingTexture);
-    }
-
-    public <P> FluidBuilder<BaseFlowingFluid.Flowing, P> fluid(P parent, String name, Identifier stillTexture, Identifier flowingTexture, NonNullSupplier<FluidType> fluidType) {
-        return entry(name, callback -> FluidBuilder.create(this, parent, name, callback, fluidType)).model(stillTexture, flowingTexture);
-    }
-
-    public <T extends BaseFlowingFluid, P> FluidBuilder<T, P> fluid(P parent, String name, Identifier stillTexture, Identifier flowingTexture,
-                                                                    FluidBuilder.FluidFactory<T> fluidFactory) {
+    public <T extends BaseFlowingFluid, P> FluidBuilder<T, P> fluid(P parent, String name, Identifier stillTexture, Identifier flowingTexture, FluidBuilder.FluidFactory<T> fluidFactory) {
         return entry(name, callback -> FluidBuilder.create(this, parent, name, callback, fluidFactory)).model(stillTexture, flowingTexture);
-    }
-
-    public <T extends BaseFlowingFluid, P> FluidBuilder<T, P> fluid(P parent, String name, Identifier stillTexture, Identifier flowingTexture,
-        FluidBuilder.FluidTypeFactory typeFactory, FluidBuilder.FluidFactory<T> fluidFactory) {
-        return entry(name, callback -> FluidBuilder.create(this, parent, name, callback, typeFactory, fluidFactory)).model(stillTexture, flowingTexture);
-    }
-
-    public <T extends BaseFlowingFluid, P> FluidBuilder<T, P> fluid(P parent, String name, Identifier stillTexture, Identifier flowingTexture,
-        NonNullSupplier<FluidType> fluidType, FluidBuilder.FluidFactory<T> fluidFactory) {
-        return entry(name, callback -> FluidBuilder.create(this, parent, name, callback, fluidType, fluidFactory)).model(stillTexture, flowingTexture);
     }
 
     // Menu

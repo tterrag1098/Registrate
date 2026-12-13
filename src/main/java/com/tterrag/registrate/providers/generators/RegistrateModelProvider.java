@@ -6,14 +6,13 @@ import net.minecraft.client.data.models.BlockModelGenerators;
 import net.minecraft.client.data.models.ItemModelGenerators;
 import net.minecraft.client.data.models.ModelProvider;
 import net.minecraft.data.PackOutput;
-import net.neoforged.fml.LogicalSide;
 
 public class RegistrateModelProvider extends ModelProvider implements RegistrateProvider {
 
 	private final AbstractRegistrate<?> parent;
 
-	public RegistrateModelProvider(AbstractRegistrate<?> parent, PackOutput p_388260_) {
-		super(p_388260_, parent.getModid());
+	public RegistrateModelProvider(AbstractRegistrate<?> parent, PackOutput output) {
+		super(output);
 		this.parent = parent;
 	}
 

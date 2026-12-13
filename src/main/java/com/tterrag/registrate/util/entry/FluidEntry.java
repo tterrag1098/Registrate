@@ -3,6 +3,7 @@ package com.tterrag.registrate.util.entry;
 import java.util.Optional;
 
 import net.minecraft.world.item.Items;
+import net.minecraft.world.level.material.FluidState;
 import org.jspecify.annotations.Nullable;
 
 import com.tterrag.registrate.AbstractRegistrate;
@@ -12,7 +13,6 @@ import net.minecraft.world.item.Item;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.material.Fluid;
 import net.neoforged.neoforge.fluids.BaseFlowingFluid;
-import net.neoforged.neoforge.fluids.FluidType;
 import net.neoforged.neoforge.registries.DeferredHolder;
 
 public class FluidEntry<T extends BaseFlowingFluid> extends RegistryEntry<Fluid, T> {
@@ -28,18 +28,8 @@ public class FluidEntry<T extends BaseFlowingFluid> extends RegistryEntry<Fluid,
         this.block = block;
     }
 
-    @Override
-    public <R> boolean is(R entry) {
-        return get().isSame((Fluid) entry);
-    }
-
-    @SuppressWarnings("unchecked")
-    public <S extends BaseFlowingFluid> S getSource() {
-        return (S) get().getSource();
-    }
-
-    public FluidType getType() {
-        return get().getFluidType();
+    public FluidState getSource() {
+        return get().getSource();
     }
 
     @SuppressWarnings({ "unchecked", "null" })
@@ -49,6 +39,9 @@ public class FluidEntry<T extends BaseFlowingFluid> extends RegistryEntry<Fluid,
 
     @SuppressWarnings({ "unchecked", "null" })
     public <I extends Item> Optional<I> getBucket() {
-        return Optional.of(get().getBucket()).filter(item -> item != Items.AIR).map(item -> (I) item);
+        return BuiltInRegistries.ITEM.get(get().getBucket())
+                .map(Reference::value)
+                .filter(item -> item != Items.AIR)
+                .map(item -> (I) item);
     }
 }

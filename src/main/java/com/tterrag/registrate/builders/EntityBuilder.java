@@ -14,22 +14,21 @@ import com.tterrag.registrate.util.nullness.NonNullBiConsumer;
 import com.tterrag.registrate.util.nullness.NonNullConsumer;
 import com.tterrag.registrate.util.nullness.NonNullFunction;
 import com.tterrag.registrate.util.nullness.NonNullSupplier;
+import net.minecraft.client.core.registries.ClientRegistries;
 import net.minecraft.client.data.models.model.ModelTemplates;
 import net.minecraft.client.renderer.entity.EntityRenderer;
 import net.minecraft.client.renderer.entity.EntityRendererProvider;
+import net.minecraft.core.dispenser.DispenseBehaviorIds;
 import net.minecraft.core.registries.Registries;
-import net.minecraft.resources.Identifier;
 import net.minecraft.tags.TagKey;
 import net.minecraft.world.entity.*;
 import net.minecraft.world.entity.SpawnPlacements.SpawnPredicate;
 import net.minecraft.world.entity.ai.attributes.AttributeSupplier;
 import net.minecraft.world.item.CreativeModeTabs;
 import net.minecraft.world.item.SpawnEggItem;
-import net.minecraft.world.level.Level;
 import net.minecraft.world.level.levelgen.Heightmap;
 import net.neoforged.api.distmarker.Dist;
 import net.neoforged.fml.loading.FMLEnvironment;
-import net.neoforged.neoforge.client.event.EntityRenderersEvent;
 import net.neoforged.neoforge.event.entity.EntityAttributeCreationEvent;
 import net.neoforged.neoforge.event.entity.RegisterSpawnPlacementsEvent;
 import net.neoforged.neoforge.registries.DeferredHolder;
@@ -114,25 +113,18 @@ public class EntityBuilder<T extends Entity, P> extends AbstractBuilder<EntityTy
      * @return this {@link EntityBuilder}
      */
     public EntityBuilder<T, P> renderer(NonNullSupplier<NonNullFunction<EntityRendererProvider.Context, EntityRenderer<? super T, ?>>> renderer) {
-        if (this.renderer == null && FMLEnvironment.getDist().isClient()) { // First call only
-            RegistrateDistExecutor.unsafeRunWhenOn(Dist.CLIENT, () -> this::registerRenderer);
-        }
         this.renderer = renderer;
         return this;
     }
 
+    @SuppressWarnings("unchecked")
     protected void registerRenderer() {
-        OneTimeEventReceiver.addModListener(getOwner(), EntityRenderersEvent.RegisterRenderers.class, evt -> {
-            var renderer = this.renderer;
-            if (renderer != null) {
-                try {
-                    var provider = renderer.get();
-                    evt.registerEntityRenderer(getEntry(), provider::apply);
-                } catch (Exception e) {
-                    throw new IllegalStateException("Failed to register renderer for Entity " + get().getId(), e);
-                }
-            }
-        });
+        var renderer = this.renderer;
+        if (renderer != null) {
+            getOwner().simple(this, getName(), ClientRegistries.ENTITY_RENDERER, () -> context ->
+                    (EntityRenderer<Entity, ?>) renderer.get().apply(context)
+            );
+        }
     }
 
     /**
@@ -199,7 +191,7 @@ public class EntityBuilder<T extends Entity, P> extends AbstractBuilder<EntityTy
         var sup = asSupplier();
         return getOwner().item(this, getName() + "_spawn_egg", SpawnEggItem::new)
                 .tab(CreativeModeTabs.SPAWN_EGGS)
-                .properties(p -> p.spawnEgg(sup.get()))
+                .properties(p -> p.spawns(sup.get()).dispensed(DispenseBehaviorIds.SPAWN_EGG))
                 .model(() -> (ctx, prov) -> prov.generateFlatItem(ctx.get(), ModelTemplates.FLAT_ITEM));
     }
 
@@ -262,6 +254,10 @@ public class EntityBuilder<T extends Entity, P> extends AbstractBuilder<EntityTy
 
     @Override
     public EntityEntry<T> register() {
-        return (EntityEntry<T>) super.register();
+        EntityEntry<T> entry = (EntityEntry<T>) super.register();
+        if (FMLEnvironment.getDist().isClient()) {
+            RegistrateDistExecutor.unsafeRunWhenOn(Dist.CLIENT, () -> this::registerRenderer);
+        }
+        return entry;
     }
 }
