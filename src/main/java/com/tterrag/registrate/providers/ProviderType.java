@@ -8,6 +8,7 @@ import net.minecraft.core.HolderLookup;
 import net.minecraft.core.Registry;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.data.PackOutput;
+import net.minecraft.data.tags.TagsProvider;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.item.enchantment.Enchantment;
@@ -44,7 +45,7 @@ public interface ProviderType<T extends RegistrateProvider> extends GeneratorTyp
     ProviderType<RegistrateLootTableProvider> LOOT = registerServerData("loot", RegistrateLootTableProvider::new);
     ProviderType<RegistrateTagsProvider.Impl<Block>> BLOCK_TAGS = registerTag("tags/block", "blocks", Registries.BLOCK);
     ProviderType<RegistrateTagsProvider.Impl<Enchantment>> ENCHANTMENT_TAGS = registerTag("tags/enchantment", "enchantments", Registries.ENCHANTMENT);
-    ProviderType<RegistrateItemTagsProvider> ITEM_TAGS = registerTag("tags/item", Registries.ITEM, c -> new RegistrateItemTagsProvider(c.parent(), c.type(), "items", c.output(), c.provider(), c.get(BLOCK_TAGS).contentsGetter()));
+    ProviderType<RegistrateItemTagsProvider> ITEM_TAGS = registerTag("tags/item", Registries.ITEM, c -> new RegistrateItemTagsProvider(c.parent(), c.type(), "items", c.output(), c.provider(), c.get(BLOCK_TAGS).thenCompose(TagsProvider::contentsGetter)));
     ProviderType<RegistrateTagsProvider.Impl<Fluid>> FLUID_TAGS = registerTag("tags/fluid", "fluids", Registries.FLUID);
     ProviderType<RegistrateTagsProvider.Impl<EntityType<?>>> ENTITY_TAGS = registerTag("tags/entity", "entity_types", Registries.ENTITY_TYPE);
     ProviderType<RegistrateGenericProvider> GENERIC_SERVER = registerProvider("registrate_generic_server_provider",  c -> new RegistrateGenericProvider(c.parent(), c.event(), c.type()));
@@ -60,13 +61,13 @@ public interface ProviderType<T extends RegistrateProvider> extends GeneratorTyp
 
     record Context<T extends RegistrateProvider>(ProviderType<T> type, AbstractRegistrate<?> parent,
                                                  @Deprecated GatherDataEvent event,
-                                                 Map<ProviderType<?>, RegistrateProvider> existing,
+                                                 Map<ProviderType<?>, CompletableFuture<RegistrateProvider>> providers,
                                                  PackOutput output,
                                                  CompletableFuture<HolderLookup.Provider> provider) {
 
         @SuppressWarnings("unchecked")
-        public <R extends RegistrateProvider> R get(ProviderType<R> other) {
-            return (R) existing().get(other);
+        public <R extends RegistrateProvider> CompletableFuture<R> get(ProviderType<R> other) {
+            return (CompletableFuture<R>) providers().get(other);
         }
 
     }
@@ -126,8 +127,8 @@ public interface ProviderType<T extends RegistrateProvider> extends GeneratorTyp
         return registerTag(providerName, registry, c -> new RegistrateTagsProvider.Impl<>(c.parent(), c.type(), typeName, c.output(), registry, c.provider()));
     }
 
-    static <T extends RegistrateProvider> T create(ProviderType<T> type, AbstractRegistrate<?> parent, GatherDataEvent event, Map<ProviderType<?>, RegistrateProvider> existing, CompletableFuture<HolderLookup.Provider> provider) {
-        return type.create(new Context<>(type, parent, event, existing, event.getGenerator().getPackOutput(), provider));
+    static <T extends RegistrateProvider> T create(ProviderType<T> type, AbstractRegistrate<?> parent, GatherDataEvent event, Map<ProviderType<?>, CompletableFuture<RegistrateProvider>> providers, CompletableFuture<HolderLookup.Provider> provider) {
+        return type.create(new Context<>(type, parent, event, providers, event.getGenerator().getPackOutput(), provider));
     }
 
 }

@@ -14,10 +14,6 @@ public class DataProviderInitializer {
 
 	private final Map<ProviderType<?>, ProviderType<? extends RegistrateLookupFillerProvider>> providerDependencies = new ConcurrentHashMap<>();
 
-	public DataProviderInitializer() {
-		addDependency(ProviderType.ITEM_TAGS, ProviderType.BLOCK_TAGS);
-	}
-
 	protected RegistrySetBuilder getDatapackRegistryProviders() {
 		return datapackEntryProvider;
 	}
