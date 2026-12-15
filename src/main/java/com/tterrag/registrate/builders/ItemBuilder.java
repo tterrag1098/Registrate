@@ -13,10 +13,13 @@ import com.tterrag.registrate.util.RegistrateDistExecutor;
 import com.tterrag.registrate.util.entry.ItemEntry;
 import com.tterrag.registrate.util.entry.RegistryEntry;
 import com.tterrag.registrate.util.nullness.NonNullBiConsumer;
+import com.tterrag.registrate.util.nullness.NonNullBiFunction;
 import com.tterrag.registrate.util.nullness.NonNullFunction;
 import com.tterrag.registrate.util.nullness.NonNullSupplier;
 import com.tterrag.registrate.util.nullness.NonNullUnaryOperator;
 import net.minecraft.client.data.models.model.ModelTemplates;
+import net.minecraft.core.HolderGetter;
+import net.minecraft.core.component.DataComponentType;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.tags.TagKey;
@@ -221,6 +224,58 @@ public class ItemBuilder<T extends Item, P> extends AbstractBuilder<Item, T, P, 
      */
     public ItemBuilder<T, P> recipe(NonNullBiConsumer<DataGenContext<Item, T>, RegistrateRecipeProvider> cons) {
         return setData(ProviderType.RECIPE, cons);
+    }
+
+    /**
+     * Define a {@link DataComponentType} for this item.
+     *
+     * @param type The component type.
+     * @param value The component value.
+     * @param <C> The component type.
+     * @return this {@link ItemBuilder}
+     */
+    public <C> ItemBuilder<T, P> component(DataComponentType<C> type, C value) {
+        return properties(p -> p.component(type, value));
+    }
+
+    /**
+     * Define a {@link DataComponentType} for this item, lazily resolved with registry context.
+     *
+     * @param type The component type.
+     * @param value The component value, lazily evaluated when registry context is available.
+     * @param <C> The component type.
+     * @return this {@link ItemBuilder}
+     */
+    public <C> ItemBuilder<T, P> component(DataComponentType<C> type, NonNullBiFunction<DataGenContext<Item, T>, HolderGetter.Provider, C> value) {
+        return properties(p ->
+                p.delayedComponent(type, context -> value.apply(DataGenContext.from(this), context))
+        );
+    }
+
+    /**
+     * Define a {@link DataComponentType} for this item.
+     *
+     * @param type The component type.
+     * @param value The component value.
+     * @param <C> The component type.
+     * @return this {@link ItemBuilder}
+     */
+    public <C> ItemBuilder<T, P> component(Supplier<DataComponentType<C>> type, C value) {
+        return properties(p -> p.component(type, value));
+    }
+
+    /**
+     * Define a {@link DataComponentType} for this item, lazily resolved with registry context.
+     *
+     * @param type The component type.
+     * @param value The component value, lazily evaluated when registry context is available.
+     * @param <C> The component type.
+     * @return this {@link ItemBuilder}
+     */
+    public <C> ItemBuilder<T, P> component(Supplier<DataComponentType<C>> type, NonNullBiFunction<DataGenContext<Item, T>, HolderGetter.Provider, C> value) {
+        return properties(p ->
+                p.delayedComponent(type.get(), context -> value.apply(DataGenContext.from(this), context))
+        );
     }
 
     private @Nullable Function<T, NonNullSupplier<Supplier<IClientItemExtensions>>> clientExtensionFunc;
