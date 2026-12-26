@@ -29,7 +29,7 @@ public interface RegistrateTagsProvider<T> extends RegistrateLookupFillerProvide
         private final String name;
 
         public Impl(AbstractRegistrate<?> owner, ProviderType<? extends Impl<T>> type, String name, PackOutput packOutput, ResourceKey<? extends Registry<T>> registryIn, CompletableFuture<HolderLookup.Provider> registriesLookup) {
-            super(packOutput, registryIn, registriesLookup, owner.getModid());
+            super(packOutput, registryIn, registriesLookup);
 
             this.owner = owner;
             this.type = type;

@@ -6,6 +6,9 @@ import java.util.Set;
 import java.util.function.Consumer;
 import java.util.function.Function;
 
+import net.minecraft.client.core.registries.ClientRegistries;
+import net.minecraft.client.renderer.blockentity.state.BlockEntityRenderState;
+import net.neoforged.fml.loading.FMLEnvironment;
 import org.jspecify.annotations.Nullable;
 
 import com.tterrag.registrate.AbstractRegistrate;
@@ -116,20 +119,18 @@ public class BlockEntityBuilder<T extends BlockEntity, P> extends AbstractBuilde
      * @return this {@link BlockEntityBuilder}
      */
     public BlockEntityBuilder<T, P> renderer(NonNullSupplier<NonNullFunction<BlockEntityRendererProvider.Context, BlockEntityRenderer<? super T, ?>>> renderer) {
-        if (this.renderer == null) { // First call only
-            RegistrateDistExecutor.unsafeRunWhenOn(Dist.CLIENT, () -> this::registerRenderer);
-        }
         this.renderer = renderer;
         return this;
     }
-    
+
+    @SuppressWarnings("unchecked")
     protected void registerRenderer() {
-        OneTimeEventReceiver.addModListener(getOwner(), FMLClientSetupEvent.class, $ -> {
-            var renderer = this.renderer;
-            if (renderer != null) {
-                BlockEntityRenderers.register(getEntry(), renderer.get()::apply);
-            }
-        });
+        var renderer = this.renderer;
+        if (renderer != null) {
+            getOwner().simple(this, getName(), ClientRegistries.BLOCK_ENTITY_RENDERER, () -> context ->
+                    (BlockEntityRenderer<BlockEntity, BlockEntityRenderState>) renderer.get().apply(context)
+            );
+        }
     }
 
     /**
@@ -157,6 +158,10 @@ public class BlockEntityBuilder<T extends BlockEntity, P> extends AbstractBuilde
 
     @Override
     public BlockEntityEntry<T> register() {
-        return (BlockEntityEntry<T>) super.register();
+        BlockEntityEntry<T> entry = (BlockEntityEntry<T>) super.register();
+        if (FMLEnvironment.getDist().isClient()) {
+            RegistrateDistExecutor.unsafeRunWhenOn(Dist.CLIENT, () -> this::registerRenderer);
+        }
+        return entry;
     }
 }

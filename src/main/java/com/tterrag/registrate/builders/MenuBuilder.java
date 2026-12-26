@@ -1,9 +1,10 @@
 package com.tterrag.registrate.builders;
 
+import net.minecraft.client.core.registries.ClientRegistries;
+import net.minecraft.client.gui.screens.MenuScreens;
 import org.jspecify.annotations.Nullable;
 
 import com.tterrag.registrate.AbstractRegistrate;
-import com.tterrag.registrate.util.OneTimeEventReceiver;
 import com.tterrag.registrate.util.RegistrateDistExecutor;
 import com.tterrag.registrate.util.entry.MenuEntry;
 import com.tterrag.registrate.util.entry.RegistryEntry;
@@ -18,7 +19,6 @@ import net.minecraft.world.entity.player.Inventory;
 import net.minecraft.world.inventory.AbstractContainerMenu;
 import net.minecraft.world.inventory.MenuType;
 import net.neoforged.api.distmarker.Dist;
-import net.neoforged.neoforge.client.event.RegisterMenuScreensEvent;
 import net.neoforged.neoforge.common.extensions.IMenuTypeExtension;
 import net.neoforged.neoforge.registries.DeferredHolder;
 
@@ -54,12 +54,12 @@ public class MenuBuilder<T extends AbstractContainerMenu, S extends Screen & Men
 
     @Override
     protected MenuType<T> createEntry() {
-        ForgeMenuFactory<T> factory = this.factory;
+        ForgeMenuFactory<T> factory = this.factory;;
         final var supplier = this.asSupplier();
         MenuType<T> ret = IMenuTypeExtension.create((windowId, inv, buf) -> factory.create(supplier.get(), windowId, inv, buf));
         RegistrateDistExecutor.unsafeRunWhenOn(Dist.CLIENT, () -> () -> {
-            ScreenFactory<T, S> screenFactory = this.screenFactory.get();
-            OneTimeEventReceiver.addModListener(this.getOwner(), RegisterMenuScreensEvent.class, event -> event.register(ret, screenFactory::create));
+            MenuScreens.ScreenConstructor<T, S> screenConstructor = screenFactory.get()::create;
+            getOwner().simple(this, getName(), ClientRegistries.MENU_SCREEN, () -> screenConstructor);
         });
         return ret;
     }

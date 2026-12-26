@@ -1,12 +1,15 @@
 package com.tterrag.registrate.providers.loot;
 
 import com.tterrag.registrate.AbstractRegistrate;
+import net.minecraft.core.Holder;
 import net.minecraft.core.HolderGetter;
-import net.minecraft.core.HolderLookup;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.data.loot.EntityLootSubProvider;
+import net.minecraft.data.loot.LootTableSubProvider;
+import net.minecraft.data.worldgen.BootstrapContextAccess;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.world.entity.EntityType;
+import net.minecraft.world.entity.animal.frog.FrogVariant;
 import net.minecraft.world.flag.FeatureFlags;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.level.block.Block;
@@ -15,7 +18,7 @@ import net.minecraft.world.level.storage.loot.predicates.LootItemCondition;
 
 import javax.annotation.Generated;
 import java.util.function.Consumer;
-import java.util.function.Supplier;
+import java.util.function.Function;
 import java.util.stream.Stream;
 
 public class RegistrateEntityLootTables extends EntityLootSubProvider implements RegistrateLootTables {
@@ -23,17 +26,10 @@ public class RegistrateEntityLootTables extends EntityLootSubProvider implements
     private final AbstractRegistrate<?> parent;
     private final Consumer<RegistrateEntityLootTables> callback;
 
-    private final HolderLookup<Item> itemLookup;
-    private final HolderLookup<Block> blockLookup;
-    private final HolderLookup<EntityType<?>> entityLookup;
-
-    public RegistrateEntityLootTables(HolderLookup.Provider p_346214_, AbstractRegistrate<?> parent, Consumer<RegistrateEntityLootTables> callback) {
-        super(FeatureFlags.REGISTRY.allFlags(), p_346214_);
+    public RegistrateEntityLootTables(LootTableSubProvider.Context context, AbstractRegistrate<?> parent, Consumer<RegistrateEntityLootTables> callback) {
+        super(FeatureFlags.REGISTRY.allFlags(), context);
         this.parent = parent;
         this.callback = callback;
-        itemLookup = registries.lookupOrThrow(Registries.ITEM);
-        blockLookup = registries.lookupOrThrow(Registries.BLOCK);
-        entityLookup = registries.lookupOrThrow(Registries.ENTITY_TYPE);
     }
 
     @Override
@@ -42,42 +38,42 @@ public class RegistrateEntityLootTables extends EntityLootSubProvider implements
     }
 
     @Override
-    protected Stream<EntityType<?>> getKnownEntityTypes() {
-        return parent.getAll(Registries.ENTITY_TYPE).stream().map(Supplier::get);
+    protected Stream<Holder.Reference<EntityType<?>>> getKnownEntityTypes() {
+        return parent.getAll(Registries.ENTITY_TYPE).stream().map(Function.identity());
     }
 
-    public HolderLookup.Provider getRegistries() {
-        return this.registries;
+    public BootstrapContextAccess getRegistries() {
+        return output;
     }
 
-    public HolderLookup<Item> itemLookup() {
-        return itemLookup;
+    public HolderGetter<Item> itemLookup() {
+        return items;
     }
 
-    public HolderLookup<Block> blockLookup() {
-        return blockLookup;
+    public HolderGetter<Block> blockLookup() {
+        return output.lookup(Registries.BLOCK);
     }
 
-    public HolderLookup<EntityType<?>> entityLookup() {
-        return entityLookup;
+    public HolderGetter<EntityType<?>> entityLookup() {
+        return output.lookup(Registries.ENTITY_TYPE);
     }
 
     // @formatter:off
     // GENERATED START - DO NOT EDIT BELOW THIS LINE
 
-    /** Generated override to expose protected method: {@link EntityLootSubProvider#killedByFrog} */
+    /** Generated override to expose protected method: {@link EntityLootSubProvider#killedByFrogVariant} */
     @Override
-    @Generated(value = "com.tterrag.registrate.test.meta.UpdateEntityLootTables", date = "Sat, 20 Jun 2026 04:20:42 GMT")
-    public LootItemCondition.Builder killedByFrog(HolderGetter<EntityType<?>> entityTypes) { return super.killedByFrog(entityTypes); }
+    @Generated(value = "com.tterrag.registrate.test.meta.UpdateEntityLootTables", date = "Sun, 13 Dec 2026 11:46:28 GMT")
+    public LootItemCondition.Builder killedByFrogVariant(ResourceKey<FrogVariant> variant) { return super.killedByFrogVariant(variant); }
 
     /** Generated override to expose protected method: {@link EntityLootSubProvider#add} */
     @Override
-    @Generated(value = "com.tterrag.registrate.test.meta.UpdateEntityLootTables", date = "Sat, 20 Jun 2026 04:20:42 GMT")
+    @Generated(value = "com.tterrag.registrate.test.meta.UpdateEntityLootTables", date = "Sun, 13 Dec 2026 11:46:28 GMT")
     public void add(EntityType<?> type, LootTable.Builder builder) { super.add(type, builder); }
 
     /** Generated override to expose protected method: {@link EntityLootSubProvider#add} */
     @Override
-    @Generated(value = "com.tterrag.registrate.test.meta.UpdateEntityLootTables", date = "Sat, 20 Jun 2026 04:20:42 GMT")
+    @Generated(value = "com.tterrag.registrate.test.meta.UpdateEntityLootTables", date = "Sun, 13 Dec 2026 11:46:28 GMT")
     public void add(EntityType<?> type, ResourceKey<LootTable> lootTable, LootTable.Builder builder) { super.add(type, lootTable, builder); }
 
     // GENERATED END

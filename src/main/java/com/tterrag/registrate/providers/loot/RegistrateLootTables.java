@@ -6,5 +6,4 @@ import net.minecraft.world.level.storage.loot.LootTable;
 import net.minecraft.world.level.storage.loot.ValidationContextSource;
 
 public interface RegistrateLootTables extends LootTableSubProvider {
-    default void validate(WritableRegistry<LootTable> tables, ValidationContextSource validationContext) {}
 }
