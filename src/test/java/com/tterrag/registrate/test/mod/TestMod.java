@@ -395,8 +395,13 @@ public class TestMod {
 
     private static @Nullable TestMod INSTANCE = null;
 
+    private static final String EXTRA_MOD_ID = "extratestmod";
+
     public TestMod(IEventBus eventBus, ModContainer container) {
         INSTANCE = this;
+
+        // Generating to another namespace needs explicit opt-in
+        registrate.generateRegistriesForModId(EXTRA_MOD_ID);
 
         registrate.addRawLang("testmod.custom.lang", "Test");
         registrate.addRawLang("testmod.custom.lang.with_placeholders1", "Placeholder 1 %s Placeholder 2 %s");
@@ -414,7 +419,7 @@ public class TestMod {
                     Optional.of(new ClientAsset.ResourceTexture(Identifier.withDefaultNamespace("gui/advancements/backgrounds/stone"))),
                     AdvancementType.TASK, true, true, false
             ))
-            .save(adv, registrate.getModid() + ":root"));
+            .save(adv, EXTRA_MOD_ID + ":root"));
 
         registrate.addDataGenerator(ProviderType.DATAPACK_REGISTRY, output -> {
             // data pack registry provider to generate custom dimension

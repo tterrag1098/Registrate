@@ -48,6 +48,7 @@ import net.neoforged.bus.api.EventPriority;
 import net.neoforged.bus.api.IEventBus;
 import net.neoforged.fml.event.lifecycle.FMLCommonSetupEvent;
 import net.neoforged.fml.loading.FMLEnvironment;
+import net.neoforged.neoforge.data.event.DatapackRegistryGatherer;
 import net.neoforged.neoforge.data.event.GatherDataEvent;
 import net.neoforged.neoforge.data.event.GatherDataRegistryEntriesEvent;
 import net.neoforged.neoforge.data.loading.DatagenModLoader;
@@ -175,6 +176,7 @@ public abstract class AbstractRegistrate<S extends AbstractRegistrate<S>> {
 
     private @Nullable String currentName;
     private boolean skipErrors;
+    private final Set<String> extraRegistryModIds = new HashSet<>();
 
     /**
      * Construct a new Registrate for the given mod ID.
@@ -299,15 +301,17 @@ public abstract class AbstractRegistrate<S extends AbstractRegistrate<S>> {
     private @Nullable RegistrateDataProvider provider;
 
     private void gatherDataRegistryEntries(GatherDataRegistryEntriesEvent event) {
+        DatapackRegistryGatherer gatherer = event.gatherFor(modid, extraRegistryModIds.toArray(String[]::new));
+
         registryDatagenState.set(RegistryDatagenState.STARTED);
 
         // This is just an arbitrary world registry, so that we run first
-        event.add(Registries.DIMENSION_TYPE, _ -> beginRegistryDatagen());
+        gatherer.add(Registries.DIMENSION_TYPE, _ -> beginRegistryDatagen());
 
-        onDataRegistryEntries(event);
+        onDataRegistryEntries(gatherer);
 
         // This is just an arbitrary reloadable registry, so that we run last
-        event.add(Registries.ADVANCEMENT, _ -> finishRegistryDatagen());
+        gatherer.add(Registries.ADVANCEMENT, _ -> finishRegistryDatagen());
     }
 
     private void beginRegistryDatagen() {
@@ -329,21 +333,20 @@ public abstract class AbstractRegistrate<S extends AbstractRegistrate<S>> {
     /**
      * Called before general data generators run ({@link #onData(GatherDataEvent)}), collecting all datapack registry entries.
      *
-     * @param event
-     *            The event
+     * @param gatherer The gatherer
      */
-    protected void onDataRegistryEntries(GatherDataRegistryEntriesEvent event) {
-        genData(ProviderType.DATAPACK_REGISTRY, event);
+    protected void onDataRegistryEntries(DatapackRegistryGatherer gatherer) {
+        genData(ProviderType.DATAPACK_REGISTRY, gatherer);
 
-        event.add(Registries.ADVANCEMENT, registry ->
+        gatherer.add(Registries.ADVANCEMENT, registry ->
                 genData(ProviderType.ADVANCEMENT, new RegistrateAdvancementProvider(this, registry))
         );
-        event.add(Registries.LOOT_TABLE, registry -> {
+        gatherer.add(Registries.LOOT_TABLE, registry -> {
             RegistrateLootTableProvider lootTables = new RegistrateLootTableProvider(this, registry);
             genData(ProviderType.LOOT, lootTables);
             lootTables.runSubProviders();
         });
-        event.add(new MultiRegistryBootstrap() {
+        gatherer.add(new MultiRegistryBootstrap() {
             @Override
             public Set<ResourceKey<? extends Registry<?>>> requestedRegistries() {
                 return Set.of(Registries.RECIPE, Registries.ADVANCEMENT);
@@ -761,6 +764,18 @@ public abstract class AbstractRegistrate<S extends AbstractRegistrate<S>> {
         } else {
             this.skipErrors = skipErrors;
         }
+        return self();
+    }
+
+    /**
+     * Includes the given mod id in registry data generation output.
+     * By default, only registry entries from the current mod will be written to disk.
+     *
+     * @param modId the mod ID to generate registry elements for
+     * @return this {@link AbstractRegistrate}
+     */
+    public S generateRegistriesForModId(String modId) {
+        extraRegistryModIds.add(modId);
         return self();
     }
 
